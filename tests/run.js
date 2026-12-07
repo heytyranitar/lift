@@ -271,6 +271,53 @@ test('progress chart: ranges, weight / est. 1RM, tap to select a workout', async
   return errs;
 });
 
+test('volume chart totals actual load and logged reps per workout, including partial sets', async () => {
+  const { p, errs } = await open();
+  await withState(p, s => {
+    s.settings.theme = 'light';
+    s.sessions = [
+      session(50, [entry('curl', 'Curl', 20, [8, 8, 8], 8)]),
+      session(10, [entry('curl', 'Curl', 20, [0, null, null], 8)]),
+      session(5, [{ ...entry('curl', 'Curl', 25, [8, 3, null], 8), swap: { w: 20, n: 3, r: 10 } },
+        entry('curl', 'Curl', 20, [2, null, null], 8), entry('bench', 'Bench', 100, [5])]),
+      session(1, [entry('curl', 'Curl', 30, [null, null, null], 8)])
+    ];
+  });
+  await p.click('[data-tab=prog]'); await p.click('[data-a=lift][data-id=curl]');
+  const volume = p.getByRole('button', { name: 'Volume', exact: true });
+  eq(await volume.count(), 1);
+  await volume.click(); await p.click('[data-a=crange][data-r="1M"]');
+  eq(await volume.getAttribute('aria-pressed'), 'true');
+  eq(await p.locator('svg.chart circle.pt').count(), 2);
+  eq(await p.textContent('.chead b'), '315 lb');
+  await p.click('svg.chart', { position: { x: 6, y: 60 } });
+  eq(await p.textContent('.chead b'), '0 lb');
+  return errs;
+});
+
+test('double progression dates completed rep and weight milestones across history changes', async () => {
+  const { ctx, p, errs } = await open();
+  const day = 864e5, start = Date.UTC(2026, 0, 1);
+  const at = (d, w, reps, sets) => session(d, [entry('curl', 'Curl', w, sets, reps)], { date: start + d * day });
+  const log = [at(0, 20, 8, [8,8,8]), at(7, 20, 10, [10,10,10]),
+    at(14, 20, 12, [12,12,12]), at(21, 25, 8, [8,8,8]), at(28, 25, 10, [12,10,9])];
+  const check = async (d, sessions, message) => {
+    await ctx.clock.setFixedTime(new Date(start + d * day));
+    await withState(p, s => { s.settings.theme = 'gojo'; s.sessions = [...sessions].reverse(); });
+    await p.click('[data-tab=prog]');
+    eq(await texts(p, '[data-id=curl] .stall'), message ? [message] : []);
+  };
+  await check(48, log);
+  await check(49, log, 'Last gain 4 weeks ago');
+  await check(63, log, 'Last gain 6 weeks ago');
+  log[3].entries[0].sets[2] = null;
+  await check(63, log, 'Last gain 7 weeks ago');
+  log.splice(2, 1);
+  await check(63, log, 'Last gain 8 weeks ago');
+  await check(63, [log[2], log[3]]);
+  return errs;
+});
+
 test('plate counts: only the plates you own, and an exact combination even when biggest-first misses it', async () => {
   const { p, errs } = await open();
   const plates = async (txt, w) => {
@@ -338,7 +385,7 @@ test('Progress tab: a row per lift with pace, goal date and stalls; History is j
   eq(rows[0][1], '', 'hold: no pace');
   eq(rows[1][1], '+5.0 lb/wk', 'pace');
   ok(/^Goal 225 by \w+/.test(await p.textContent('[data-id=bench] .goal')), 'goal date: ' + await p.textContent('[data-id=bench] .goal'));
-  eq(rows[2][1], 'no gain in 4 wks');
+  eq(rows[2][1], 'Last gain 5 weeks ago');
   ok(!(await p.$('svg.chart')), 'rows start collapsed');
   await p.click('[data-a=lift][data-id=bench]');
   ok(await p.isVisible('svg.chart') && (await p.textContent('.stats')).startsWith('Heaviest: 185 lb'), 'tap opens its chart');
