@@ -65,6 +65,51 @@ const entry = (exId, name, weight, sets, reps = 5) => ({ exId, name, weight, nSe
 const texts = (p, sel) => p.$$eval(sel, els => els.map(e => e.textContent.trim()));
 
 /* ---- tests ---- */
+test('single rep: independent starts, miss, reload, backup and full progression', async () => {
+  const { p, errs } = await open();
+  await withState(p, s => {
+    s.sessions = [session(1, [entry('curl', 'Curl', 35, [10,10,10], 10), entry('hammer', 'Hammer', 35, [12,8,7], 12)])];
+  });
+  const before = await state(p);
+  const ids = before.templates.find(t=>t.id==='C').ex;
+  await p.click('[data-tab=plan]');
+  for (const [i,id] of ids.entries()) {
+    await p.click('[data-a=exopen][data-id="'+id+'"]');
+    ok(await p.$('[data-k=rule] option[value=single]'), 'single-rep mode available');
+    await p.selectOption('[data-k=rule]', 'single');
+    if (i) await p.selectOption('[data-k=runStage]', '1');
+  }
+  await p.click('[data-tab=today]');
+  await p.click('[data-a=start][data-t=C]');
+  eq(await texts(p,'[data-a=set]'), ['8','8','8','9','8','8']);
+  await p.reload();
+  for (const b of await p.locator('[data-a=set]').all()) await b.click();
+  await p.click('[data-a=set][data-e="1"][data-s="2"]');
+  await p.click('[data-a=finish]');
+  const saved = await state(p);
+  eq(saved.sessions.slice(0,-1), before.sessions);
+  eq(saved.sessions.at(-1).entries.map(e=>e.sets), [[8,8,8],[9,8,7]]);
+  await pickBackup(p, saved);
+  await p.click('[data-a=frestore]');
+  await p.click('[data-tab=today]');
+  await p.click('[data-a=start][data-t=C]');
+  eq(await texts(p,'[data-a=set]'), ['9','8','8','9','8','8']);
+  const results = await p.evaluate(()=>{
+    const rows=[];
+    for(let i=0;i<13;i++){
+      const e=JSON.parse(localStorage.getItem('lift.v1')).active.entries[0];
+      rows.push([e.weight,e.targets.join('/')]);
+      for(let j=0;j<3;j++) document.querySelector('[data-a=set][data-e="0"][data-s="'+j+'"]').click();
+      document.querySelector('[data-a=finish]').click();
+      document.querySelector('[data-a=start][data-t=C]').click();
+    }
+    return rows;
+  });
+  eq(results, [...['9/8/8','9/9/8','9/9/9','10/9/9','10/10/9','10/10/10','11/10/10',
+    '11/11/10','11/11/11','12/11/11','12/12/11','12/12/12'].map(t=>[35,t]),[40,'8/8/8']]);
+  return errs;
+});
+
 // pick a file with "Restore from file": returns the error message, or the confirm panel's text
 async function pickBackup(p, content, name = 'lift-backup.json') {
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lift-bk-')), name);
